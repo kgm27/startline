@@ -33,10 +33,9 @@
 
     <div x-show="pageTab === 'current'">
 
-    {% if is_demo_week %}
+    {% if is_fallback_week %}
     <div class="note-banner">
-        Demo data: Week {{ week }}, 2025 season. A real backtest, not fabricated numbers, shown because it is
-        the off-season and there is no live week to display.
+        {{ fallback_note(week) }}
     </div>
     {% endif %}
 

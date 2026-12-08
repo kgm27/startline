@@ -2,10 +2,9 @@
 {% block title %}StartLine - Week {{ week }}{% endblock %}
 {% block content %}
 <div class="page" x-data="dashboard()">
-    {% if is_demo_week and rows %}
+    {% if is_fallback_week and rows %}
     <div class="note-banner">
-        Demo data: Week {{ week }}, 2025 season. A real backtest, not fabricated numbers, shown because it is
-        the off-season and there is no live week to display.
+        {{ fallback_note(week) }}
     </div>
     {% endif %}
 

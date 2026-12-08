@@ -4,11 +4,7 @@
 
 A fantasy football start/sit dashboard that blends three independent sources into one expected-points number
 for every player, every week: DFS site projections, sportsbook betting lines (converted from market odds into
-expected stat outcomes), and FantasyPros expert consensus rankings. No more tab-juggling between three sites
-to make one lineup call.
-
-> **Note:** it's currently the NFL off-season, so the live site shows a labeled demo of a real Week 15, 2025
-> backtest rather than fabricated numbers. Live data resumes once the season starts.
+expected stat outcomes). No more tab-juggling between sites to make one lineup call.
 
 ## What it does
 

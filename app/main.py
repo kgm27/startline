@@ -7,6 +7,7 @@ import os
 import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request, Depends, HTTPException, Header
 from fastapi.responses import RedirectResponse, JSONResponse
@@ -154,6 +155,25 @@ app = FastAPI(title="StartLine", docs_url=None, redoc_url=None, openapi_url=None
 app.add_middleware(RateLimitMiddleware)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
+
+
+def _fallback_note(week: int) -> str:
+    """Banner text for when `week` is being shown in place of an empty
+    current week. Only promises Tuesday while Tuesday's 9:30am Pacific
+    refresh is still ahead; after that it points at the next daily one."""
+    try:
+        current = fetch_current_week()
+    except Exception:
+        current = None
+    if current is None or current <= week:
+        return f"No live games right now. Showing Week {week}, the most recent week with data."
+    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    tuesday_ahead = now.weekday() == 0 or (now.weekday() == 1 and (now.hour, now.minute) < (9, 30))
+    when = "Tuesday around 9:30am PT" if tuesday_ahead else "with the next daily update (9:30am PT)"
+    return f"Week {current} will be added {when}. Showing Week {week} until then."
+
+
+templates.env.globals["fallback_note"] = _fallback_note
 
 # Cache-busts /static/style.css and /static/app.js so a code change is never
 # masked by a stale cached copy (browser or intermediate proxy): the query
@@ -454,19 +474,10 @@ def _resolve_scoring_format(requested_format):
 def _resolve_week(db, requested_week):
     """Picks which week to show. An explicit ?week= is always honored as-is.
     Otherwise: try the real current NFL week; if that week has no data yet
-    (off-season, or before the first pull of a new season posts anything),
-    fall back to the most recent week that actually has real data, so the
-    site shows the Week 15 2025 backtest instead of a blank page. Returns
-    (week, is_demo). is_demo is True only for that fallback substitution -
-    the one case where we're silently showing something other than what was
-    asked for - so callers can show a "demo data" banner rather than passing
-    stale data off as current. An explicit ?week=N is never flagged demo,
-    even once the live season has moved past it: once real per-week data
-    exists (unlike when this flag was first added, when any non-current
-    week necessarily meant the old fixed backtest), a past week of the
-    CURRENT season is real data honestly labeled by its own week number,
-    not a substitution - mislabeling Week 1 as "2025 demo" the moment
-    Week 2 kicks off would be actively wrong, not just over-cautious."""
+    (between the week flipping and the next refresh, or in the off-season),
+    fall back to the most recent week that does, so the site never shows a
+    blank page. Returns (week, is_fallback). is_fallback is True only for
+    that substitution, so callers can say so (see _fallback_note)."""
     if requested_week is not None and not (1 <= requested_week <= 30):
         # A regular season + playoffs never exceeds this range; anything
         # outside it is a malformed/abusive ?week= value (e.g. a huge
@@ -963,7 +974,7 @@ def _player_rows(db, week, scoring, scoring_format):
 @app.get("/dashboard")
 def dashboard(request: Request, week: int = None, position: str = None, note: str = None, format: str = None, db: Session = Depends(get_db)):
     settings = get_settings()
-    week, is_demo_week = _resolve_week(db, week)
+    week, is_fallback_week = _resolve_week(db, week)
     scoring_format = _resolve_scoring_format(format)
     scoring = SCORING_RULES[scoring_format]
 
@@ -1020,14 +1031,14 @@ def dashboard(request: Request, week: int = None, position: str = None, note: st
         "odds_configured": bool(settings.odds_api_key),
         "note": note,
         "active_page": "dashboard",
-        "is_demo_week": is_demo_week,
+        "is_fallback_week": is_fallback_week,
         "total_weeks": REGULAR_SEASON_WEEKS,
     })
 
 
 @app.get("/compare")
 def compare(request: Request, week: int = None, a: str = None, b: str = None, format: str = None, db: Session = Depends(get_db)):
-    week, is_demo_week = _resolve_week(db, week)
+    week, is_fallback_week = _resolve_week(db, week)
     scoring_format = _resolve_scoring_format(format)
     scoring = SCORING_RULES[scoring_format]
     rows = _player_rows(db, week, scoring, scoring_format)
@@ -1045,7 +1056,7 @@ def compare(request: Request, week: int = None, a: str = None, b: str = None, fo
         "initial_a_json": _script_safe_json(initial_a),
         "initial_b_json": _script_safe_json(initial_b),
         "week": week,
-        "is_demo_week": is_demo_week,
+        "is_fallback_week": is_fallback_week,
         "scoring_format": scoring_format,
         "scoring_format_json": _script_safe_json(scoring_format),
         "scoring_format_label": SCORING_FORMAT_LABELS[scoring_format],
@@ -1055,7 +1066,7 @@ def compare(request: Request, week: int = None, a: str = None, b: str = None, fo
 
 @app.get("/about")
 def about(request: Request, format: str = None, db: Session = Depends(get_db)):
-    week, is_demo_week = _resolve_week(db, None)
+    week, is_fallback_week = _resolve_week(db, None)
     scoring_format = _resolve_scoring_format(format)
     scoring = SCORING_RULES[scoring_format]
 
@@ -1069,7 +1080,7 @@ def about(request: Request, format: str = None, db: Session = Depends(get_db)):
     return templates.TemplateResponse("about.html", {
         "request": request,
         "week": week,
-        "is_demo_week": is_demo_week,
+        "is_fallback_week": is_fallback_week,
         "example": example,
         "scoring": scoring,
         "scoring_format": scoring_format,
@@ -1081,12 +1092,12 @@ def about(request: Request, format: str = None, db: Session = Depends(get_db)):
 
 @app.get("/ask")
 def ask_page(request: Request, format: str = None, db: Session = Depends(get_db)):
-    week, is_demo_week = _resolve_week(db, None)
+    week, is_fallback_week = _resolve_week(db, None)
     scoring_format = _resolve_scoring_format(format)
     return templates.TemplateResponse("ask.html", {
         "request": request,
         "week": week,
-        "is_demo_week": is_demo_week,
+        "is_fallback_week": is_fallback_week,
         "scoring_format": scoring_format,
         "scoring_format_label": SCORING_FORMAT_LABELS[scoring_format],
         "chat_configured": bool(os.getenv("ANTHROPIC_API_KEY")),
@@ -1164,7 +1175,7 @@ def player_detail(request: Request, player_id: str, week: int = None, format: st
     """Shows exactly what fed into a player's blended score: each DFS site's
     number separately, and every sportsbook's line for every market,
     not just the single averaged numbers shown on the dashboard."""
-    week, is_demo_week = _resolve_week(db, week)
+    week, is_fallback_week = _resolve_week(db, week)
 
     player = db.query(Player).get(player_id)
     if not player:
@@ -1434,14 +1445,10 @@ def player_detail(request: Request, player_id: str, week: int = None, format: st
     # apples-to-apples with DFS/Sportsbook/Blended. Bounded to weeks
     # strictly before the real live NFL week (fetch_current_week()), not
     # "not the requested week" - a real completed week can never be at or
-    # after the live week, which also means the fixed Week 15 2025 demo
-    # dataset can never leak in here once the real season reaches week 15:
-    # it predates PredictionSnapshot's existence and so was never given
-    # snapshot rows of its own, and even if it had been, week 15 simply
-    # isn't < the live week yet. A week missing either a snapshot or a
-    # real "played" stat line (game hasn't happened, bye week, or an older
-    # week from before this feature existed) is just left out rather than
-    # shown with a fabricated "0.0 actual".
+    # after the live week. A week missing either a snapshot or a real
+    # "played" stat line (game hasn't happened, bye week, or an older week
+    # from before this feature existed) is just left out rather than shown
+    # with a fabricated "0.0 actual".
     weekly_accuracy_history = []
     try:
         live_week = fetch_current_week()
@@ -1512,7 +1519,7 @@ def player_detail(request: Request, player_id: str, week: int = None, format: st
             if boom and boom.get("probability") is not None else None
         ),
         "injury_code": INJURY_CODES.get(player.injury_status, player.injury_status),
-        "is_demo_week": is_demo_week,
+        "is_fallback_week": is_fallback_week,
         "missing_interceptions": missing_interceptions,
         "scoring_format": scoring_format,
         "scoring_format_label": SCORING_FORMAT_LABELS[scoring_format],
@@ -1623,52 +1630,6 @@ def capture_prediction_snapshots(db: Session, week: int) -> int:
 
     db.commit()
     return written
-
-
-# TEMPORARY (2026-12-07): one-time backup + removal of the Week 15 2025 demo
-# rows before real 2026 Week 15 data arrives. Remove these two routes after use.
-_DEMO_MODELS = (OddsProp, DfsProjection, ThresholdSnapshot, PredictionSnapshot)
-_DEMO_WEEK = 15
-_DEMO_CUTOFF = datetime(2026, 9, 1)  # everything demo was loaded before the season
-
-
-def _demo_query(db, model):
-    return db.query(model).filter(model.week == _DEMO_WEEK, model.updated_at < _DEMO_CUTOFF)
-
-
-def _require_refresh_token(token):
-    secret = get_settings().refresh_secret
-    if not secret or not secrets.compare_digest(token or "", secret):
-        raise HTTPException(status_code=401, detail="Missing or invalid X-Refresh-Token header")
-
-
-@app.get("/admin/demo-data")
-def export_demo_data(db: Session = Depends(get_db), x_refresh_token: str = Header(None)):
-    _require_refresh_token(x_refresh_token)
-    out = {}
-    for model in _DEMO_MODELS:
-        columns = [c.name for c in model.__table__.columns]
-        out[model.__tablename__] = {
-            "all_week_15_rows": db.query(model).filter(model.week == _DEMO_WEEK).count(),
-            "rows": [
-                {c: (str(getattr(r, c)) if isinstance(getattr(r, c), (date, datetime)) else getattr(r, c)) for c in columns}
-                for r in _demo_query(db, model).all()
-            ],
-        }
-    return out
-
-
-@app.post("/admin/purge-demo-data")
-def purge_demo_data(expected: int, db: Session = Depends(get_db), x_refresh_token: str = Header(None)):
-    """Deletes only if the matching row count equals what was just backed up."""
-    _require_refresh_token(x_refresh_token)
-    found = sum(_demo_query(db, m).count() for m in _DEMO_MODELS)
-    if found != expected:
-        raise HTTPException(status_code=409, detail=f"found {found} demo rows, expected {expected}")
-    deleted = {m.__tablename__: _demo_query(db, m).delete(synchronize_session=False) for m in _DEMO_MODELS}
-    db.commit()
-    _PLAYER_ROWS_CACHE.clear()
-    return deleted
 
 
 @app.get("/debug/snapshots")

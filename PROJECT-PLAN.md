@@ -1023,3 +1023,9 @@ a cheap **daily** headline pull (feeds the Phase 3B trend chart) and the fuller 
   a right-skewed distribution. Revisit with 6-8 weeks of data. Known wrinkle: stored PredictionSnapshot rows from
   before this change used the old averaged number, so the current week's DFS/Blended trend line can show a step
   where the method switched. Private diagnostics added for the analysis: /debug/dfs-sources and /debug/snapshots.
+- 2026-12-07 — Removed the Week 15 2025 demo dataset from the live database (owner approved, permanent): 29,425
+  odds props, 398 DFS projections, 638 threshold snapshots, all dated 2026-07-29/30. Reason: the schema has no
+  season column, so real 2026 Week 15 data (~Dec 15) would have mixed with it. Backup kept locally, gitignored, at
+  data/_cache/demo-week15-2025-backup.json.gz. The fallback banner now says when the missing week arrives instead
+  of calling the substitute "2025 demo data". STILL OPEN: the same collision returns in September 2027, when new
+  Week 1+ rows would mix with 2026's - add a season column (or archive 2026 rows) before then.

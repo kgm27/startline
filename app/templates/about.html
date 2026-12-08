@@ -99,8 +99,7 @@ This week's highest {{ scoring_format_label }} blended score belongs to
                 </div>
             </div>
             <p class="example-foot">
-                {% if is_demo_week %}From the Week {{ week }}, 2025 demo dataset: a real backtest, not a
-                fabricated example.{% endif %}
+                {% if is_fallback_week %}A real example from Week {{ week }}.{% endif %}
                 <a href="/player/{{ example.id }}?week={{ week }}&format={{ scoring_format }}">See the full per-market breakdown &rarr;</a>
             </p>
         </div>
