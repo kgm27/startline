@@ -1625,6 +1625,52 @@ def capture_prediction_snapshots(db: Session, week: int) -> int:
     return written
 
 
+# TEMPORARY (2026-12-07): one-time backup + removal of the Week 15 2025 demo
+# rows before real 2026 Week 15 data arrives. Remove these two routes after use.
+_DEMO_MODELS = (OddsProp, DfsProjection, ThresholdSnapshot, PredictionSnapshot)
+_DEMO_WEEK = 15
+_DEMO_CUTOFF = datetime(2026, 9, 1)  # everything demo was loaded before the season
+
+
+def _demo_query(db, model):
+    return db.query(model).filter(model.week == _DEMO_WEEK, model.updated_at < _DEMO_CUTOFF)
+
+
+def _require_refresh_token(token):
+    secret = get_settings().refresh_secret
+    if not secret or not secrets.compare_digest(token or "", secret):
+        raise HTTPException(status_code=401, detail="Missing or invalid X-Refresh-Token header")
+
+
+@app.get("/admin/demo-data")
+def export_demo_data(db: Session = Depends(get_db), x_refresh_token: str = Header(None)):
+    _require_refresh_token(x_refresh_token)
+    out = {}
+    for model in _DEMO_MODELS:
+        columns = [c.name for c in model.__table__.columns]
+        out[model.__tablename__] = {
+            "all_week_15_rows": db.query(model).filter(model.week == _DEMO_WEEK).count(),
+            "rows": [
+                {c: (str(getattr(r, c)) if isinstance(getattr(r, c), (date, datetime)) else getattr(r, c)) for c in columns}
+                for r in _demo_query(db, model).all()
+            ],
+        }
+    return out
+
+
+@app.post("/admin/purge-demo-data")
+def purge_demo_data(expected: int, db: Session = Depends(get_db), x_refresh_token: str = Header(None)):
+    """Deletes only if the matching row count equals what was just backed up."""
+    _require_refresh_token(x_refresh_token)
+    found = sum(_demo_query(db, m).count() for m in _DEMO_MODELS)
+    if found != expected:
+        raise HTTPException(status_code=409, detail=f"found {found} demo rows, expected {expected}")
+    deleted = {m.__tablename__: _demo_query(db, m).delete(synchronize_session=False) for m in _DEMO_MODELS}
+    db.commit()
+    _PLAYER_ROWS_CACHE.clear()
+    return deleted
+
+
 @app.get("/debug/snapshots")
 def debug_snapshots(week: int, db: Session = Depends(get_db), x_refresh_token: str = Header(None)):
     """One-off diagnostic, not linked anywhere in the UI: each player's LAST
